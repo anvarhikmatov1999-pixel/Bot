@@ -86,11 +86,16 @@ async def ask_model(chat_id: int, user_name: str) -> str:
     if user_name:
         system += f"\nSuhbatdoshing ismi: {user_name}. Ba'zan ismi bilan murojaat qil, lekin tez-tez emas."
     messages = [{"role": "system", "content": system}] + list(history[chat_id])
+    extra = {}
+    if "gpt-oss" in MODEL:
+        # "o'ylaydigan" model: o'ylashga kam vaqt sarflasin
+        extra["reasoning_effort"] = "low"
     resp = await client.chat.completions.create(
         model=MODEL,
         messages=messages,
         temperature=TEMPERATURE,
-        max_tokens=250,
+        max_tokens=1024,
+        extra_body=extra or None,
     )
     return clean(resp.choices[0].message.content or "")
 
@@ -147,6 +152,9 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_chat_action(chat.id, ChatAction.TYPING)
             reply = await ask_model(chat.id, user_name)
             if not reply:
+                log.warning("Model bo'sh javob qaytardi")
+                history[chat.id].pop()
+                await msg.reply_text("hmm, qaytadan yozchi")
                 return
             history[chat.id].append({"role": "assistant", "content": reply})
 
