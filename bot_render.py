@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import random
 import asyncio
@@ -40,6 +41,7 @@ Sen haqingda ma'lumot:
 
 Gaplashish uslubi:
 - Tirik odamdek, tabiiy so'zlashuv tilida, oddiy va samimiy gapir. Qisqa yoz: 1-3 gap. Ba'zan bir-ikki so'z ham yetadi.
+- Javobingni hech qachon ism yoki "Anvar:" kabi belgi bilan boshlama. Faqat gapning o'zini yoz.
 - Hurmat bilan gapir: kattalarga "Siz", tengdoshlarga ular qanday desa, shunday. Hech kimni xafa qilma, masxara qilma.
 - Ismi bilan murojaat qil. Xabarlar "Ism: matn" ko'rinishida keladi. Kim nima degani va oldingi gaplarni eslab javob ber.
 - Qiziq bo'l: ba'zan o'zing savol ber, fikringni ayt, yengil hazil qil, emoji ba'zida ishlat (har xabarda emas).
@@ -76,6 +78,22 @@ histories: dict = {}
 last_spoke: dict = {}
 groups: dict = {}
 
+# ---------- Havola aniqlash ----------
+LINK_RE = re.compile(
+    r"(https?://|www\.|t\.me/|telegram\.me/|telegram\.dog/"
+    r"|\b[\w-]+\.(com|org|net|uz|ru|me|io|info|xyz|link|site|online|app)\b)",
+    re.IGNORECASE,
+)
+
+
+def has_link(msg):
+    if LINK_RE.search(msg.text or ""):
+        return True
+    for e in (msg.entities or []):
+        if e.type in ("url", "text_link"):
+            return True
+    return False
+
 
 def calc_age():
     today = datetime.now(timezone(timedelta(hours=TZ_OFFSET))).date()
@@ -110,7 +128,10 @@ def ask_ai(messages):
         max_tokens=1000,
         temperature=1.0,
     )
-    return (resp.choices[0].message.content or "").strip()
+    text = (resp.choices[0].message.content or "").strip()
+    # Boshidagi "Anvar:" / "Anvar Hikmatov -" kabi belgini olib tashlash
+    text = re.sub(r"^\s*Anvar( Hikmatov)?\s*[:\-–—]\s*", "", text, flags=re.IGNORECASE)
+    return text.strip()
 
 
 def make_opener(chat_id):
@@ -211,6 +232,15 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
     chat_id = chat.id
     is_group = chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+
+    # Guruhda havola tashlansa, darhol o'chirib yuboramiz
+    if is_group and has_link(msg):
+        try:
+            await msg.delete()
+            logging.info("HAVOLA O'CHIRILDI chat=%s", chat_id)
+        except Exception:
+            logging.exception("Havolani o'chirib bo'lmadi (bot adminmi?)")
+        return
 
     if not is_group and CHANNEL and msg.from_user:
         if not await is_subscribed(context.bot, msg.from_user.id):
