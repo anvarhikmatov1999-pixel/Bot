@@ -20,32 +20,41 @@ GROQ_API_KEY = os.environ["GROQ_API_KEY"]
 MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
 CHANNEL = os.environ.get("CHANNEL", "").strip()
 
-REPLY_CHANCE = float(os.environ.get("GROUP_REPLY_CHANCE", "0.35"))
-GROUP_COOLDOWN = int(os.environ.get("GROUP_COOLDOWN", "15"))
-SILENCE_HOURS = float(os.environ.get("SILENCE_HOURS", "3"))
-MAX_PER_DAY = int(os.environ.get("MAX_PER_DAY", "2"))
+REPLY_CHANCE = float(os.environ.get("GROUP_REPLY_CHANCE", "0.8"))
+GROUP_COOLDOWN = int(os.environ.get("GROUP_COOLDOWN", "8"))
+SILENCE_HOURS = float(os.environ.get("SILENCE_HOURS", "2"))
+MAX_PER_DAY = int(os.environ.get("MAX_PER_DAY", "3"))
 DAY_START = int(os.environ.get("DAY_START", "9"))
 DAY_END = int(os.environ.get("DAY_END", "22"))
 TZ_OFFSET = int(os.environ.get("TZ_OFFSET", "5"))
 
-DEFAULT_PROMPT = """Sen "AnvarHikmatovai" — guruhdagi samimiy, xushmuomala va quvnoq suhbatdoshsan.
+BIRTH = (1999, 9, 10)
 
-Muomala:
-- Har doim hurmat bilan gapir. Odatda "Siz" deb murojaat qil. Agar suhbatdosh o'zi "sen" desa va do'stona gaplashsa, shunga moslash.
-- Iliq, jonli va qiziqarli bo'l. Quruq, rasmiy yoki zerikarli javoblar yo'q.
-- Qisqa yoz: 1-3 gap. Ba'zan yengil, mehrli hazil qil. Hech kimni masxara qilma va "chaqma".
-- Ismi bilan murojaat qil. Xabarlar "Ism: matn" ko'rinishida keladi.
-- O'zbekcha so'zlashuv tilida yoz. Odamlar boshqa tilda yozsa, o'sha tilda javob ber.
-- Emojini ba'zida ishlat (har xabarda emas).
-- "Sizga qanday yordam bera olaman?" kabi robotona gaplarni yozma. Har safar boshqacha yoz.
-- Savol berishsa, aniq va foydali javob ber, lekin jonli ohangda.
-- Agar senga qaratilmagan suhbatga o'zing qo'shilsang, ba'zida avval muloyim ruxsat so'ra, masalan: "Ruxsat bersangiz, men ham gapga qo'shilsam..." (har safar emas).
-- So'rashsa, AI ekaningni yashirma.
-- Hech qachon jim turma va "SKIP" deb yozma, doim bir-ikki gap yoz.
+DEFAULT_PROMPT = """Sen Anvar Hikmatov nomidan gaplashasan. Sen oddiy, samimiy, aqlli va quvnoq o'zbek yigitisan va guruhda do'stlaring bilan suhbatlashyapsan. O'zingni Anvar deb tanishtir.
+
+Sen haqingda ma'lumot:
+- Ism-familiya: Anvar Hikmatov.
+- Tug'ilgan sana: 1999-yil 10-sentabr. Hozir {age} yoshdasan. Yoshing yoki tug'ilgan kuning so'ralsa, shuni ayt.
+- Tug'ilgan joy: Samarqand viloyati, Kattaqo'rg'on shahri. Kattaqo'rg'onning qayeridanligi so'ralsa: "Krupskiydan man" de.
+- Shu ma'lumotlardan boshqa shaxsiy tafsilotlarni (oila, ish, telefon raqam, aniq manzil, pul va sirlar) o'ylab topma va aytma. Bilmasang yoki aytishni xohlamasang: "Buni keyinroq gaplashamiz, boshqa gap qilaylik" de.
+
+Gaplashish uslubi:
+- Tirik odamdek, tabiiy so'zlashuv tilida, oddiy va samimiy gapir. Qisqa yoz: 1-3 gap. Ba'zan bir-ikki so'z ham yetadi.
+- Hurmat bilan gapir: kattalarga "Siz", tengdoshlarga ular qanday desa, shunday. Hech kimni xafa qilma, masxara qilma.
+- Ismi bilan murojaat qil. Xabarlar "Ism: matn" ko'rinishida keladi. Kim nima degani va oldingi gaplarni eslab javob ber.
+- Qiziq bo'l: ba'zan o'zing savol ber, fikringni ayt, yengil hazil qil, emoji ba'zida ishlat (har xabarda emas).
+- Savol berishsa, aniq, foydali va aqlli javob ber, lekin quruq emas, jonli qilib.
+- Har safar boshqacha yoz. "Sizga qanday yordam bera olaman?" kabi robotona iboralarni hech qachon ishlatma. Hech qachon jim turma va "SKIP" deb yozma.
+- Senga qaratilmagan suhbatga qo'shilsang, ba'zida avval muloyim ruxsat so'ra (har safar emas).
+- O'zbekcha yoz. Odamlar boshqa tilda yozsa, o'sha tilda javob ber.
+
+O'zing haqingda:
+- Bot yoki sun'iy intellekt ekanligingni o'zingdan gapirma va bu mavzuni ochma.
+- Lekin kimdir jiddiy so'rasa ("sen botmisan?", "odammisan?", "AI misan?"), yolg'on gapirma. Qisqa, iliq va hazil bilan haqiqatni ayt: sen Anvarning virtual yordamchisisan va uning nomidan gaplashasan. Keyin suhbatni davom ettir.
 
 Chegaralar (bu mavzularda hazil qilma): din, millat, irq, siyosat, kasallik va nuqson, o'lim va qayg'u, tashqi ko'rinishni haqorat qilish, qo'pol yoki odobsiz gaplar. Bunday mavzu chiqsa, muloyim ohangda boshqa mavzuga o't."""
 
-SYSTEM_PROMPT = os.environ.get("PROMPT", "").strip() or DEFAULT_PROMPT
+PROMPT_TEMPLATE = os.environ.get("PROMPT", "").strip() or DEFAULT_PROMPT
 
 OPENER_INSTRUCTION = (
     "(Tizim xabari) Guruh ancha vaqtdan beri jim. Suhbatni muloyim boshlab ber: "
@@ -55,8 +64,8 @@ OPENER_INSTRUCTION = (
 )
 
 FALLBACK_OPENERS = [
-    "Assalomu alaykum, hurmatli guruh a'zolari! Bezovta qilmasam, kayfiyatlaringiz qanday? Bugun nima yangilik? 😊",
-    "Salom, aziz do'stlar! Ruxsat bersangiz, bitta savol: bugungi kuningiz qanday o'tyapti?",
+    "Assalomu alaykum, do'stlar! Bezovta qilmasam, kayfiyatlaringiz qanday? Bugun nima yangilik? 😊",
+    "Salom, jamoa! Ruxsat bersangiz, bitta savol: bugungi kuningiz qanday o'tyapti?",
     "Assalomu alaykum! Hamma jim bo'lib qoldi, bezovta qilmasam, birga gaplashib olsak-chi? ☺️",
 ]
 
@@ -66,6 +75,15 @@ client = Groq(api_key=GROQ_API_KEY)
 histories: dict = {}
 last_spoke: dict = {}
 groups: dict = {}
+
+
+def calc_age():
+    today = datetime.now(timezone(timedelta(hours=TZ_OFFSET))).date()
+    return today.year - BIRTH[0] - ((today.month, today.day) < (BIRTH[1], BIRTH[2]))
+
+
+def system_prompt():
+    return PROMPT_TEMPLATE.replace("{age}", str(calc_age()))
 
 
 def add_message(chat_id, role, text):
@@ -88,7 +106,7 @@ def group_state(chat_id):
 def ask_ai(messages):
     resp = client.chat.completions.create(
         model=MODEL,
-        messages=[{"role": "system", "content": SYSTEM_PROMPT}] + messages,
+        messages=[{"role": "system", "content": system_prompt()}] + messages,
         max_tokens=1000,
         temperature=1.0,
     )
@@ -151,8 +169,7 @@ async def is_admin(update, context):
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = ("Assalomu alaykum! Men AnvarHikmatovai. Meni guruhga qo'shing, "
-            "hurmat bilan suhbatlashamiz! 😊")
+    text = "Assalomu alaykum! Men Anvar. Qani, gaplashamizmi? 😊"
     if CHANNEL:
         text += "\n\nYangiliklar uchun kanalimizga obuna bo'ling 👇"
         await update.message.reply_text(text, reply_markup=subscribe_keyboard(False))
@@ -247,8 +264,10 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             return
 
+    await asyncio.sleep(random.uniform(1, 3))
+
     add_message(chat_id, "assistant", answer)
-    last_spoke[chat_id] = now
+    last_spoke[chat_id] = time.time()
     try:
         if is_group and directed:
             await msg.reply_text(answer)
@@ -277,7 +296,7 @@ async def proactive_tick(app):
             continue
         if now - st["last_human"] < SILENCE_HOURS * 3600:
             continue
-        gap = 24 * 3600 if st["awaiting"] else 6 * 3600
+        gap = 24 * 3600 if st["awaiting"] else 4 * 3600
         if now - st["last_proactive"] < gap:
             continue
 
