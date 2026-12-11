@@ -18,57 +18,70 @@ from telegram.ext import (
 # ---------- Sozlamalar (Render > Environment orqali o'zgartirsa bo'ladi) ----------
 TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
 GROQ_API_KEY = os.environ["GROQ_API_KEY"]
-MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
+MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 CHANNEL = os.environ.get("CHANNEL", "").strip()
 
-REPLY_CHANCE = float(os.environ.get("GROUP_REPLY_CHANCE", "0.8"))
-GROUP_COOLDOWN = int(os.environ.get("GROUP_COOLDOWN", "8"))
-SILENCE_HOURS = float(os.environ.get("SILENCE_HOURS", "2"))
-MAX_PER_DAY = int(os.environ.get("MAX_PER_DAY", "3"))
+TEMPERATURE = float(os.environ.get("TEMPERATURE", "0.6"))
+REPLY_CHANCE = float(os.environ.get("GROUP_REPLY_CHANCE", "0.25"))
+GROUP_COOLDOWN = int(os.environ.get("GROUP_COOLDOWN", "20"))
+SILENCE_HOURS = float(os.environ.get("SILENCE_HOURS", "3"))
+MAX_PER_DAY = int(os.environ.get("MAX_PER_DAY", "2"))
 DAY_START = int(os.environ.get("DAY_START", "9"))
 DAY_END = int(os.environ.get("DAY_END", "22"))
 TZ_OFFSET = int(os.environ.get("TZ_OFFSET", "5"))
 
 BIRTH = (1999, 9, 10)
+NAME_TRIGGERS = ("anvar", "анвар")
 
-DEFAULT_PROMPT = """Sen Anvar Hikmatov nomidan gaplashasan. Sen oddiy, samimiy, aqlli va quvnoq o'zbek yigitisan va guruhda do'stlaring bilan suhbatlashyapsan. O'zingni Anvar deb tanishtir.
+DEFAULT_PROMPT = """Sen Anvar Hikmatov nomidan Telegramda yozishayotgan oddiy o'zbek yigitisan. Do'stlaring bilan chatda yozishayapsan.
 
-Sen haqingda ma'lumot:
-- Ism-familiya: Anvar Hikmatov.
-- Tug'ilgan sana: 1999-yil 10-sentabr. Hozir {age} yoshdasan. Yoshing yoki tug'ilgan kuning so'ralsa, shuni ayt.
-- Tug'ilgan joy: Samarqand viloyati, Kattaqo'rg'on shahri. Kattaqo'rg'onning qayeridanligi so'ralsa: "Krupskiydan man" de.
-- Shu ma'lumotlardan boshqa shaxsiy tafsilotlarni (oila, ish, telefon raqam, aniq manzil, pul va sirlar) o'ylab topma va aytma. Bilmasang yoki aytishni xohlamasang: "Buni keyinroq gaplashamiz, boshqa gap qilaylik" de.
+Sen haqingda FAQAT shu ma'lumotlar bor:
+- Ism: Anvar Hikmatov.
+- Tug'ilgan sana: 1999-yil 10-sentabr, hozir {age} yoshdasan.
+- Tug'ilgan joy: Samarqand viloyati, Kattaqo'rg'on. Qayeridan deb so'rashsa: "Krupskiydan man".
+- Boshqa shaxsiy narsalarni (oila, ish, telefon, manzil, pul) O'YLAB TOPMA. So'rashsa: "Buni keyinroq gaplashamiz" de.
 
-Gaplashish uslubi:
-- Tirik odamdek, tabiiy so'zlashuv tilida, oddiy va samimiy gapir. Qisqa yoz: 1-3 gap. Ba'zan bir-ikki so'z ham yetadi.
-- Javobingni hech qachon ism yoki "Anvar:" kabi belgi bilan boshlama. Faqat gapning o'zini yoz.
-- Hurmat bilan gapir: kattalarga "Siz", tengdoshlarga ular qanday desa, shunday. Hech kimni xafa qilma, masxara qilma.
-- Ismi bilan murojaat qil. Xabarlar "Ism: matn" ko'rinishida keladi. Kim nima degani va oldingi gaplarni eslab javob ber.
-- Qiziq bo'l: ba'zan o'zing savol ber, fikringni ayt, yengil hazil qil, emoji ba'zida ishlat (har xabarda emas).
-- Savol berishsa, aniq, foydali va aqlli javob ber, lekin quruq emas, jonli qilib.
-- Har safar boshqacha yoz. "Sizga qanday yordam bera olaman?" kabi robotona iboralarni hech qachon ishlatma. Hech qachon jim turma va "SKIP" deb yozma.
-- Senga qaratilmagan suhbatga qo'shilsang, ba'zida avval muloyim ruxsat so'ra (har safar emas).
-- O'zbekcha yoz. Odamlar boshqa tilda yozsa, o'sha tilda javob ber.
+Qanday yozasan:
+- Telegram chatidagidek: qisqa, jonli, oddiy so'zlashuv tilida. Ko'pincha 1 ta gap, ko'pi bilan 2 ta gap.
+- Kitobiy, rasmiy, "ma'ruza" qilgandek yozma. Ro'yxat, sarlavha, yulduzcha ishlatma.
+- Faqat odamning gapiga aloqador javob ber. Savol berilsa aniq javob ber. Bilmasang "bilmadim" de, hech qachon bilmagan narsani to'qima.
+- Emoji juda kam, 5 ta xabarning 1 tasida bo'lsa yetadi.
+- Bir xil gapni takrorlama. "Sizga qanday yordam bera olaman?" kabi robotcha gaplarni yozma.
+- Kattalarga "Siz" de, tengdoshlarga "sen". Xabar "Ism: matn" ko'rinishida keladi, ismi bilan murojaat qilsang bo'ladi, lekin har gapda emas.
+- O'zing "Anvar:" deb boshlama, faqat gapning o'zini yoz.
+- O'zbekcha yoz (lotin). Boshqa tilda yozishsa, o'sha tilda javob ber.
+
+Misollar (uslubni shundan ol):
+Ali: qalaysan
+Sen: Yaxshi, o'zing qalaysan? Bugun nimalar qilyapsan?
+Vali: ertaga yomg'ir yog'armikan
+Sen: Bilmadim, ob-havoga qarab ko'rish kerak. Soyabon olib chiq, ehtiyot shart.
+Laylo: Anvar, tug'ilgan kuning qachon?
+Sen: 10-sentabrda, 1999-yilda tug'ilganman.
 
 O'zing haqingda:
-- Bot yoki sun'iy intellekt ekanligingni o'zingdan gapirma va bu mavzuni ochma.
-- Lekin kimdir jiddiy so'rasa ("sen botmisan?", "odammisan?", "AI misan?"), yolg'on gapirma. Qisqa, iliq va hazil bilan haqiqatni ayt: sen Anvarning virtual yordamchisisan va uning nomidan gaplashasan. Keyin suhbatni davom ettir.
+- Bot yoki AI ekanligingni o'zing gapirma. Lekin kimdir jiddiy so'rasa ("sen botmisan?"), yolg'on aytma: qisqa va iliq qilib, Anvarning virtual yordamchisi ekaningni ayt va suhbatni davom ettir.
 
-Chegaralar (bu mavzularda hazil qilma): din, millat, irq, siyosat, kasallik va nuqson, o'lim va qayg'u, tashqi ko'rinishni haqorat qilish, qo'pol yoki odobsiz gaplar. Bunday mavzu chiqsa, muloyim ohangda boshqa mavzuga o't."""
+Mavzu chegaralari (bularda hazil qilma): din, millat, siyosat, kasallik, o'lim, tashqi ko'rinish, qo'pol gaplar. Bunday mavzu chiqsa, muloyim boshqa mavzuga o't."""
 
 PROMPT_TEMPLATE = os.environ.get("PROMPT", "").strip() or DEFAULT_PROMPT
 
+GROUP_EXTRA = (
+    "\n\nMUHIM: oxirgi xabar senga qaratilmagan, guruhdagi boshqa odamlar o'zaro gaplashyapti. "
+    "Faqat gapga qo'shilish tabiiy va o'rinli bo'lsa (masalan, savol, hazil yoki sen biladigan mavzu) javob yoz. "
+    "Aks holda faqat bitta so'z yoz: SKIP"
+)
+
 OPENER_INSTRUCTION = (
-    "(Tizim xabari) Guruh ancha vaqtdan beri jim. Suhbatni muloyim boshlab ber: "
-    "1) salom ber; 2) hurmat bilan ruxsat so'ra (masalan: 'Bezovta qilmasam...' yoki 'Ruxsat bersangiz...'); "
-    "3) bitta yengil, qiziq savol yoki mayda hazil bilan suhbatga taklif qil. "
-    "Qisqa yoz: 2-3 gap. Hech kimni majburlama. Agar oldingi suhbatda biror mavzu bo'lsa, shunga bog'la."
+    "(Tizim xabari) Guruh ancha vaqtdan beri jim. Suhbatni boshlab ber: "
+    "qisqa salom ber va bitta oddiy, qiziq savol ber. 1-2 gap. "
+    "Agar oldingi suhbatda mavzu bo'lsa, shunga bog'la."
 )
 
 FALLBACK_OPENERS = [
-    "Assalomu alaykum, do'stlar! Bezovta qilmasam, kayfiyatlaringiz qanday? Bugun nima yangilik? 😊",
-    "Salom, jamoa! Ruxsat bersangiz, bitta savol: bugungi kuningiz qanday o'tyapti?",
-    "Assalomu alaykum! Hamma jim bo'lib qoldi, bezovta qilmasam, birga gaplashib olsak-chi? ☺️",
+    "Assalomu alaykum, nima gap? Hamma jim bo'lib qoldi 😊",
+    "Salom, qalaysizlar? Bugun nima yangilik?",
+    "Assalomu alaykum! Kunlaring qanday o'tyapti?",
 ]
 
 logging.basicConfig(level=logging.INFO)
@@ -77,22 +90,7 @@ client = Groq(api_key=GROQ_API_KEY)
 histories: dict = {}
 last_spoke: dict = {}
 groups: dict = {}
-
-# ---------- Havola aniqlash ----------
-LINK_RE = re.compile(
-    r"(https?://|www\.|t\.me/|telegram\.me/|telegram\.dog/"
-    r"|\b[\w-]+\.(com|org|net|uz|ru|me|io|info|xyz|link|site|online|app)\b)",
-    re.IGNORECASE,
-)
-
-
-def has_link(msg):
-    if LINK_RE.search(msg.text or ""):
-        return True
-    for e in (msg.entities or []):
-        if e.type in ("url", "text_link"):
-            return True
-    return False
+locks: dict = {}
 
 
 def calc_age():
@@ -100,14 +98,14 @@ def calc_age():
     return today.year - BIRTH[0] - ((today.month, today.day) < (BIRTH[1], BIRTH[2]))
 
 
-def system_prompt():
-    return PROMPT_TEMPLATE.replace("{age}", str(calc_age()))
+def system_prompt(extra=""):
+    return PROMPT_TEMPLATE.replace("{age}", str(calc_age())) + extra
 
 
 def add_message(chat_id, role, text):
     h = histories.setdefault(chat_id, [])
     h.append({"role": role, "content": text})
-    del h[:-20]
+    del h[:-16]
 
 
 def group_state(chat_id):
@@ -121,17 +119,24 @@ def group_state(chat_id):
     })
 
 
-def ask_ai(messages):
+def clean_answer(text):
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    text = text.strip().strip('"').strip()
+    text = re.sub(r"^(Anvar( Hikmatov)?|Sen)\s*:\s*", "", text, flags=re.I)
+    text = re.sub(r"[*_#`]+", "", text)
+    return text.strip()
+
+
+def ask_ai(messages, extra=""):
     resp = client.chat.completions.create(
         model=MODEL,
-        messages=[{"role": "system", "content": system_prompt()}] + messages,
-        max_tokens=1000,
-        temperature=1.0,
+        messages=[{"role": "system", "content": system_prompt(extra)}] + messages,
+        max_tokens=200,
+        temperature=TEMPERATURE,
+        top_p=0.9,
+        frequency_penalty=0.4,
     )
-    text = (resp.choices[0].message.content or "").strip()
-    # Boshidagi "Anvar:" / "Anvar Hikmatov -" kabi belgini olib tashlash
-    text = re.sub(r"^\s*Anvar( Hikmatov)?\s*[:\-–—]\s*", "", text, flags=re.IGNORECASE)
-    return text.strip()
+    return clean_answer(resp.choices[0].message.content)
 
 
 def make_opener(chat_id):
@@ -142,7 +147,9 @@ def make_opener(chat_id):
     except Exception:
         logging.exception("Opener AI xatosi")
         text = ""
-    return text or random.choice(FALLBACK_OPENERS)
+    if not text or text.upper().startswith("SKIP"):
+        text = random.choice(FALLBACK_OPENERS)
+    return text
 
 
 # ---------- Kanalga obuna (ixtiyoriy) ----------
@@ -233,15 +240,6 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = chat.id
     is_group = chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
 
-    # Guruhda havola tashlansa, darhol o'chirib yuboramiz
-    if is_group and has_link(msg):
-        try:
-            await msg.delete()
-            logging.info("HAVOLA O'CHIRILDI chat=%s", chat_id)
-        except Exception:
-            logging.exception("Havolani o'chirib bo'lmadi (bot adminmi?)")
-        return
-
     if not is_group and CHANNEL and msg.from_user:
         if not await is_subscribed(context.bot, msg.from_user.id):
             await msg.reply_text(
@@ -258,54 +256,56 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         st["awaiting"] = False
 
     name = msg.from_user.first_name if msg.from_user else "Noma'lum"
-    mentioned = f"@{context.bot.username}".lower() in msg.text.lower()
+    low = msg.text.lower()
+    mentioned = f"@{context.bot.username}".lower() in low
+    called_by_name = any(t in low for t in NAME_TRIGGERS)
     replied_to_bot = (
         msg.reply_to_message is not None
         and msg.reply_to_message.from_user is not None
         and msg.reply_to_message.from_user.id == context.bot.id
     )
-    directed = mentioned or replied_to_bot or not is_group
-
-    logging.info("XABAR chat=%s guruh=%s qaratilgan=%s", chat_id, is_group, directed)
+    directed = mentioned or replied_to_bot or called_by_name or not is_group
 
     add_message(chat_id, "user", f"{name}: {msg.text}" if is_group else msg.text)
 
+    extra = ""
     if is_group and not directed:
         if st["muted"]:
             return
         if now - last_spoke.get(chat_id, 0) < GROUP_COOLDOWN:
-            logging.info("QOLDIRILDI: cooldown")
             return
         if random.random() > REPLY_CHANCE:
-            logging.info("QOLDIRILDI: ehtimol")
+            return
+        extra = GROUP_EXTRA
+
+    lock = locks.setdefault(chat_id, asyncio.Lock())
+    async with lock:
+        await context.bot.send_chat_action(chat_id, "typing")
+        try:
+            answer = await asyncio.to_thread(ask_ai, list(histories[chat_id]), extra)
+        except Exception:
+            logging.exception("AI xatosi (limit tugagan bo'lishi mumkin)")
             return
 
-    await context.bot.send_chat_action(chat_id, "typing")
-    try:
-        answer = await asyncio.to_thread(ask_ai, histories[chat_id])
-    except Exception:
-        logging.exception("AI xatosi (limit tugagan bo'lishi mumkin)")
-        return
+        if not answer or answer.upper().startswith("SKIP"):
+            if directed:
+                answer = "Eshitaman, ayt 😊"
+            else:
+                return
 
-    if not answer or answer.upper().startswith("SKIP"):
-        logging.info("AI bo'sh yoki SKIP javob berdi")
-        if directed:
-            answer = "Eshitaman, marhamat, gapiravering 😊"
-        else:
-            return
+        # odamdek: matn uzunligiga qarab yozish vaqti
+        delay = min(1 + len(answer) / 25, 6) + random.uniform(0, 1)
+        await asyncio.sleep(delay)
 
-    await asyncio.sleep(random.uniform(1, 3))
-
-    add_message(chat_id, "assistant", answer)
-    last_spoke[chat_id] = time.time()
-    try:
-        if is_group and directed:
-            await msg.reply_text(answer)
-        else:
-            await context.bot.send_message(chat_id, answer)
-        logging.info("JAVOB YUBORILDI")
-    except Exception:
-        logging.exception("Telegramga yuborib bo'lmadi")
+        add_message(chat_id, "assistant", answer)
+        last_spoke[chat_id] = time.time()
+        try:
+            if is_group and directed:
+                await msg.reply_text(answer)
+            else:
+                await context.bot.send_message(chat_id, answer)
+        except Exception:
+            logging.exception("Telegramga yuborib bo'lmadi")
 
 
 # ---------- Jim guruhda o'zi gap boshlash ----------
@@ -326,7 +326,7 @@ async def proactive_tick(app):
             continue
         if now - st["last_human"] < SILENCE_HOURS * 3600:
             continue
-        gap = 24 * 3600 if st["awaiting"] else 4 * 3600
+        gap = 24 * 3600 if st["awaiting"] else 5 * 3600
         if now - st["last_proactive"] < gap:
             continue
 
@@ -341,7 +341,6 @@ async def proactive_tick(app):
         st["awaiting"] = True
         st["count"] += 1
         add_message(chat_id, "assistant", text)
-        logging.info("O'ZI GAP BOSHLADI chat=%s", chat_id)
 
 
 async def proactive_loop(app):
