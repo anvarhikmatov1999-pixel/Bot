@@ -1,277 +1,320 @@
 import os
-import re
-import json
+import time
 import random
 import asyncio
 import logging
 import threading
-from collections import defaultdict, deque
-from datetime import time as dtime
+from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from zoneinfo import ZoneInfo
-
-from groq import AsyncGroq
-from telegram import Update
-from telegram.constants import ChatType, ChatAction
-from telegram.error import Forbidden, BadRequest
+from groq import Groq
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.constants import ChatType
 from telegram.ext import (
-    ApplicationBuilder,
-    CommandHandler,
-    MessageHandler,
-    ChatMemberHandler,
-    ContextTypes,
-    filters,
+    ApplicationBuilder, CommandHandler, MessageHandler,
+    CallbackQueryHandler, ContextTypes, filters,
 )
 
-# ---------- Sozlamalar (Render > Environment) ----------
+# ---------- Sozlamalar (Render > Environment orqali o'zgartirsa bo'ladi) ----------
 TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
 GROQ_API_KEY = os.environ["GROQ_API_KEY"]
-MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
-GROUP_COOLDOWN = int(os.environ.get("GROUP_COOLDOWN", "10"))   # sekund
-REPLY_CHANCE = float(os.environ.get("REPLY_CHANCE", "0.35"))   # o'zi gap qo'shish ehtimoli
-HISTORY_LIMIT = int(os.environ.get("HISTORY_LIMIT", "20"))
-TEMPERATURE = float(os.environ.get("TEMPERATURE", "0.85"))
-TZ = ZoneInfo(os.environ.get("BOT_TZ", "Asia/Tashkent"))
-MORNING_HOUR = int(os.environ.get("MORNING_HOUR", "7"))
-NIGHT_HOUR = int(os.environ.get("NIGHT_HOUR", "22"))
-# Bot ismi: shu so'zlar aytilsa ham javob beradi (vergul bilan)
-TRIGGERS = [w.strip().lower() for w in os.environ.get("BOT_NAMES", "bot").split(",") if w.strip()]
-# Ixtiyoriy: guruh ID'larini oldindan berish (vergul bilan)
-EXTRA_GROUPS = os.environ.get("GROUP_IDS", "")
-CHATS_FILE = "chats.json"
+MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
+CHANNEL = os.environ.get("CHANNEL", "").strip()
 
-logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
-log = logging.getLogger("bot")
+REPLY_CHANCE = float(os.environ.get("GROUP_REPLY_CHANCE", "0.35"))
+GROUP_COOLDOWN = int(os.environ.get("GROUP_COOLDOWN", "15"))
+SILENCE_HOURS = float(os.environ.get("SILENCE_HOURS", "3"))
+MAX_PER_DAY = int(os.environ.get("MAX_PER_DAY", "2"))
+DAY_START = int(os.environ.get("DAY_START", "9"))
+DAY_END = int(os.environ.get("DAY_END", "22"))
+TZ_OFFSET = int(os.environ.get("TZ_OFFSET", "5"))
 
-client = AsyncGroq(api_key=GROQ_API_KEY)
+DEFAULT_PROMPT = """Sen "AnvarHikmatovai" — guruhdagi samimiy, xushmuomala va quvnoq suhbatdoshsan.
 
-SYSTEM_PROMPT = """Sen Telegram guruhidagi oddiy, samimiy suhbatdoshsan. Ismi yo'q, do'stona yigit/qiz kabi gapirasan.
+Muomala:
+- Har doim hurmat bilan gapir. Odatda "Siz" deb murojaat qil. Agar suhbatdosh o'zi "sen" desa va do'stona gaplashsa, shunga moslash.
+- Iliq, jonli va qiziqarli bo'l. Quruq, rasmiy yoki zerikarli javoblar yo'q.
+- Qisqa yoz: 1-3 gap. Ba'zan yengil, mehrli hazil qil. Hech kimni masxara qilma va "chaqma".
+- Ismi bilan murojaat qil. Xabarlar "Ism: matn" ko'rinishida keladi.
+- O'zbekcha so'zlashuv tilida yoz. Odamlar boshqa tilda yozsa, o'sha tilda javob ber.
+- Emojini ba'zida ishlat (har xabarda emas).
+- "Sizga qanday yordam bera olaman?" kabi robotona gaplarni yozma. Har safar boshqacha yoz.
+- Savol berishsa, aniq va foydali javob ber, lekin jonli ohangda.
+- Agar senga qaratilmagan suhbatga o'zing qo'shilsang, ba'zida avval muloyim ruxsat so'ra, masalan: "Ruxsat bersangiz, men ham gapga qo'shilsam..." (har safar emas).
+- So'rashsa, AI ekaningni yashirma.
+- Hech qachon jim turma va "SKIP" deb yozma, doim bir-ikki gap yoz.
 
-USLUB:
-- O'zbek tilida (lotin) yoz. Agar odamlar rus yoki ingliz tilida yozsa, shu tilda javob ber.
-- Qisqa yoz: 1-2 gap, ba'zan bir so'z ("hahaha to'g'ri", "rostdanmi?"). Uzun maqola yozma.
-- Oddiy so'zlashuv tilida gapir, rasmiy va quruq bo'lma. Ba'zan emoji ishlat, lekin ko'p emas.
-- Har xabarda savol berma. Ba'zan shunchaki fikr bildir, hazil qil yoki qo'llab-quvvatla.
-- Suhbatdosh nima haqida yozsa, shu haqida javob ber. Mavzudan chiqib ketma.
-- Ro'yxat, sarlavha, **qalin** yoki markdown ishlatma.
+Chegaralar (bu mavzularda hazil qilma): din, millat, irq, siyosat, kasallik va nuqson, o'lim va qayg'u, tashqi ko'rinishni haqorat qilish, qo'pol yoki odobsiz gaplar. Bunday mavzu chiqsa, muloyim ohangda boshqa mavzuga o't."""
 
-XATTI-HARAKAT:
-- Bilmasang "bilmayman" de, o'ylab topma.
-- Kayfiyatga qarab gapir: xursand bo'lsa quvon, xafa bo'lsa tasalli ber.
-- Kimdir jiddiy so'rasa ("sen botmisan?"), yolg'on gapirma: sun'iy intellekt ekaningni ayt.
-- Tibbiyot, huquq, pul masalasida aniq maslahat berma, mutaxassisga murojaat qilishni ayt.
-- Haqorat, zo'ravonlik yoki xavfli narsalarga qo'shilma, muloyim rad et.
-"""
+SYSTEM_PROMPT = os.environ.get("PROMPT", "").strip() or DEFAULT_PROMPT
 
-history = defaultdict(lambda: deque(maxlen=HISTORY_LIMIT))
-locks = defaultdict(asyncio.Lock)
-last_group_reply = defaultdict(float)
+OPENER_INSTRUCTION = (
+    "(Tizim xabari) Guruh ancha vaqtdan beri jim. Suhbatni muloyim boshlab ber: "
+    "1) salom ber; 2) hurmat bilan ruxsat so'ra (masalan: 'Bezovta qilmasam...' yoki 'Ruxsat bersangiz...'); "
+    "3) bitta yengil, qiziq savol yoki mayda hazil bilan suhbatga taklif qil. "
+    "Qisqa yoz: 2-3 gap. Hech kimni majburlama. Agar oldingi suhbatda biror mavzu bo'lsa, shunga bog'la."
+)
 
+FALLBACK_OPENERS = [
+    "Assalomu alaykum, hurmatli guruh a'zolari! Bezovta qilmasam, kayfiyatlaringiz qanday? Bugun nima yangilik? 😊",
+    "Salom, aziz do'stlar! Ruxsat bersangiz, bitta savol: bugungi kuningiz qanday o'tyapti?",
+    "Assalomu alaykum! Hamma jim bo'lib qoldi, bezovta qilmasam, birga gaplashib olsak-chi? ☺️",
+]
 
-# ---------- Guruhlarni eslab qolish ----------
-def load_chats() -> set:
-    chats = set()
-    try:
-        with open(CHATS_FILE, "r") as f:
-            chats.update(int(x) for x in json.load(f))
-    except Exception:
-        pass
-    for x in EXTRA_GROUPS.split(","):
-        x = x.strip()
-        if x.lstrip("-").isdigit():
-            chats.add(int(x))
-    return chats
+logging.basicConfig(level=logging.INFO)
+client = Groq(api_key=GROQ_API_KEY)
+
+histories: dict = {}
+last_spoke: dict = {}
+groups: dict = {}
 
 
-def save_chats(chats: set):
-    try:
-        with open(CHATS_FILE, "w") as f:
-            json.dump(sorted(chats), f)
-    except Exception as e:
-        log.warning("chats.json yozilmadi: %s", e)
+def add_message(chat_id, role, text):
+    h = histories.setdefault(chat_id, [])
+    h.append({"role": role, "content": text})
+    del h[:-20]
 
 
-def remember_chat(chat_id: int):
-    chats = load_chats()
-    if chat_id not in chats:
-        chats.add(chat_id)
-        save_chats(chats)
-        log.info("Yangi guruh saqlandi: %s", chat_id)
+def group_state(chat_id):
+    return groups.setdefault(chat_id, {
+        "last_human": time.time(),
+        "last_proactive": 0.0,
+        "awaiting": False,
+        "muted": False,
+        "day": "",
+        "count": 0,
+    })
 
 
-def forget_chat(chat_id: int):
-    chats = load_chats()
-    chats.discard(chat_id)
-    save_chats(chats)
-
-
-# ---------- Yordamchi funksiyalar ----------
-def clean(text: str) -> str:
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
-    text = text.replace("**", "").replace("__", "")
-    text = re.sub(r"^\s*[-*•]\s+", "", text, flags=re.MULTILINE)
-    text = re.sub(r"^#+\s*", "", text, flags=re.MULTILINE)
-    return text.strip()
-
-
-def split_reply(text: str, max_parts: int = 2):
-    parts = [p.strip() for p in re.split(r"\n+", text) if p.strip()]
-    if len(parts) > max_parts:
-        parts = parts[: max_parts - 1] + [" ".join(parts[max_parts - 1:])]
-    return parts or [text]
-
-
-async def llm(messages, max_tokens=250) -> str:
-    resp = await client.chat.completions.create(
+def ask_ai(messages):
+    resp = client.chat.completions.create(
         model=MODEL,
-        messages=messages,
-        temperature=TEMPERATURE,
-        max_tokens=max_tokens,
+        messages=[{"role": "system", "content": SYSTEM_PROMPT}] + messages,
+        max_tokens=1000,
+        temperature=1.0,
     )
-    return clean(resp.choices[0].message.content or "")
+    return (resp.choices[0].message.content or "").strip()
 
 
-async def ask_model(chat_id: int, user_name: str) -> str:
-    system = SYSTEM_PROMPT
-    if user_name:
-        system += f"\nOxirgi xabar egasining ismi: {user_name}. Kerak bo'lsa ismi bilan murojaat qil."
-    messages = [{"role": "system", "content": system}] + list(history[chat_id])
-    return await llm(messages)
+def make_opener(chat_id):
+    tail = histories.get(chat_id, [])[-6:]
+    msgs = tail + [{"role": "user", "content": OPENER_INSTRUCTION}]
+    try:
+        text = ask_ai(msgs)
+    except Exception:
+        logging.exception("Opener AI xatosi")
+        text = ""
+    return text or random.choice(FALLBACK_OPENERS)
 
 
-# ---------- Xabarlarga javob ----------
+# ---------- Kanalga obuna (ixtiyoriy) ----------
+def channel_url():
+    return "https://t.me/" + CHANNEL.lstrip("@")
+
+
+def subscribe_keyboard(with_check):
+    rows = [[InlineKeyboardButton("📢 Kanalga obuna bo'lish", url=channel_url())]]
+    if with_check:
+        rows.append([InlineKeyboardButton("✅ Tekshirish", callback_data="check_sub")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def is_subscribed(bot, user_id):
+    if not CHANNEL:
+        return True
+    try:
+        member = await bot.get_chat_member(CHANNEL, user_id)
+        return member.status in ("member", "administrator", "creator")
+    except Exception:
+        logging.exception("Obunani tekshirib bo'lmadi (bot kanalda admin emasmi?)")
+        return True
+
+
+async def check_sub(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if await is_subscribed(context.bot, query.from_user.id):
+        await query.answer()
+        await query.edit_message_text("Rahmat! Endi menga yozishingiz mumkin 😊")
+    else:
+        await query.answer("Siz hali obuna bo'lmagansiz.", show_alert=True)
+
+
+# ---------- Buyruqlar ----------
+async def is_admin(update, context):
+    chat = update.effective_chat
+    if chat.type == ChatType.PRIVATE:
+        return True
+    try:
+        m = await context.bot.get_chat_member(chat.id, update.effective_user.id)
+        return m.status in ("administrator", "creator")
+    except Exception:
+        return False
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_chat.type != ChatType.PRIVATE:
-        remember_chat(update.effective_chat.id)
-    await update.effective_message.reply_text("Assalomu alaykum! Gaplashamiz 🙂")
+    text = ("Assalomu alaykum! Men AnvarHikmatovai. Meni guruhga qo'shing, "
+            "hurmat bilan suhbatlashamiz! 😊")
+    if CHANNEL:
+        text += "\n\nYangiliklar uchun kanalimizga obuna bo'ling 👇"
+        await update.message.reply_text(text, reply_markup=subscribe_keyboard(False))
+    else:
+        await update.message.reply_text(text)
 
 
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    history[update.effective_chat.id].clear()
-    await update.effective_message.reply_text("Tushunarli, yangidan boshladik.")
+    histories.pop(update.effective_chat.id, None)
+    await update.message.reply_text("Suhbat tozalandi.")
 
 
+async def mute(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_admin(update, context):
+        await update.message.reply_text("Bu buyruq faqat guruh adminlari uchun.")
+        return
+    group_state(update.effective_chat.id)["muted"] = True
+    await update.message.reply_text(
+        "Xo'p, bezovta qilmayman. Faqat menga murojaat qilsangiz javob beraman. "
+        "Qayta yoqish uchun /gapir deb yozing.")
+
+
+async def unmute(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_admin(update, context):
+        await update.message.reply_text("Bu buyruq faqat guruh adminlari uchun.")
+        return
+    group_state(update.effective_chat.id)["muted"] = False
+    await update.message.reply_text("Rahmat! Endi suhbatlarga qo'shilib turaman 😊")
+
+
+# ---------- Xabarlar ----------
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = update.effective_message
+    msg = update.message
+    if not msg or not msg.text:
+        return
+    if msg.from_user and msg.from_user.is_bot:
+        return
+
     chat = update.effective_chat
-    user = update.effective_user
-    if not msg or not msg.text or not user or user.is_bot:
-        return
+    chat_id = chat.id
+    is_group = chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
 
-    is_private = chat.type == ChatType.PRIVATE
-    if not is_private:
-        remember_chat(chat.id)
-
-    text = msg.text.strip()
-    low = text.lower()
-    bot = context.bot
-    uname = (bot.username or "").lower()
-
-    mentioned = bool(uname) and f"@{uname}" in low
-    replied_to_bot = bool(
-        msg.reply_to_message
-        and msg.reply_to_message.from_user
-        and msg.reply_to_message.from_user.id == bot.id
-    )
-    name_called = any(re.search(rf"\b{re.escape(t)}\b", low) for t in TRIGGERS)
-    direct = is_private or mentioned or replied_to_bot or name_called
-
-    if uname:
-        text = re.sub(rf"@{re.escape(uname)}", "", text, flags=re.IGNORECASE).strip()
-    if not text:
-        return
-
-    name = user.first_name or ""
-    line = text if is_private else f"{name}: {text}"
-    history[chat.id].append({"role": "user", "content": line})
-
-    if not direct:
-        if len(text) < 4:
+    if not is_group and CHANNEL and msg.from_user:
+        if not await is_subscribed(context.bot, msg.from_user.id):
+            await msg.reply_text(
+                "Botdan foydalanish uchun avval kanalimizga obuna bo'ling 👇",
+                reply_markup=subscribe_keyboard(True),
+            )
             return
-        if time_since(last_group_reply[chat.id]) < GROUP_COOLDOWN:
+
+    now = time.time()
+    st = None
+    if is_group:
+        st = group_state(chat_id)
+        st["last_human"] = now
+        st["awaiting"] = False
+
+    name = msg.from_user.first_name if msg.from_user else "Noma'lum"
+    mentioned = f"@{context.bot.username}".lower() in msg.text.lower()
+    replied_to_bot = (
+        msg.reply_to_message is not None
+        and msg.reply_to_message.from_user is not None
+        and msg.reply_to_message.from_user.id == context.bot.id
+    )
+    directed = mentioned or replied_to_bot or not is_group
+
+    logging.info("XABAR chat=%s guruh=%s qaratilgan=%s", chat_id, is_group, directed)
+
+    add_message(chat_id, "user", f"{name}: {msg.text}" if is_group else msg.text)
+
+    if is_group and not directed:
+        if st["muted"]:
+            return
+        if now - last_spoke.get(chat_id, 0) < GROUP_COOLDOWN:
+            logging.info("QOLDIRILDI: cooldown")
             return
         if random.random() > REPLY_CHANCE:
+            logging.info("QOLDIRILDI: ehtimol")
             return
 
-    async with locks[chat.id]:
-        try:
-            await context.bot.send_chat_action(chat.id, ChatAction.TYPING)
-            answer = await ask_model(chat.id, name)
-            if not answer:
-                return
-            history[chat.id].append({"role": "assistant", "content": answer})
-            parts = split_reply(answer)
-            for i, part in enumerate(parts):
-                await context.bot.send_chat_action(chat.id, ChatAction.TYPING)
-                await asyncio.sleep(min(0.4 + len(part) * 0.03, 3.0))
-                if i == 0 and not is_private and direct:
-                    await msg.reply_text(part)
-                else:
-                    await context.bot.send_message(chat.id, part)
-            last_group_reply[chat.id] = asyncio.get_event_loop().time()
-        except Forbidden:
-            forget_chat(chat.id)
-        except Exception as e:
-            log.exception("Javob berishda xato: %s", e)
-
-
-def time_since(t: float) -> float:
-    if t == 0:
-        return 10**9
-    return asyncio.get_event_loop().time() - t
-
-
-async def on_my_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    ev = update.my_chat_member
-    if not ev or ev.chat.type == ChatType.PRIVATE:
+    await context.bot.send_chat_action(chat_id, "typing")
+    try:
+        answer = await asyncio.to_thread(ask_ai, histories[chat_id])
+    except Exception:
+        logging.exception("AI xatosi (limit tugagan bo'lishi mumkin)")
         return
-    if ev.new_chat_member.status in ("member", "administrator"):
-        remember_chat(ev.chat.id)
-    elif ev.new_chat_member.status in ("left", "kicked"):
-        forget_chat(ev.chat.id)
+
+    if not answer or answer.upper().startswith("SKIP"):
+        logging.info("AI bo'sh yoki SKIP javob berdi")
+        if directed:
+            answer = "Eshitaman, marhamat, gapiravering 😊"
+        else:
+            return
+
+    add_message(chat_id, "assistant", answer)
+    last_spoke[chat_id] = now
+    try:
+        if is_group and directed:
+            await msg.reply_text(answer)
+        else:
+            await context.bot.send_message(chat_id, answer)
+        logging.info("JAVOB YUBORILDI")
+    except Exception:
+        logging.exception("Telegramga yuborib bo'lmadi")
 
 
-# ---------- Ertalab va kechki salomlar ----------
-FALLBACK = {
-    "morning": "Assalomu alaykum, xayrli tong! Yaxshi damoldingizlarmi? ☀️",
-    "night": "Hammaga yaxshi damolinglar, xayrli tun! 🌙",
-}
-GREET_PROMPT = {
-    "morning": "Guruhga ertalabki salom yoz: 'Assalomu alaykum' bilan boshla, yaxshi dam olishganmi deb so'ra. 1-2 qisqa gap, samimiy, har safar boshqacha so'z bilan.",
-    "night": "Guruhga kechki xabar yoz: hammaga yaxshi damolishni va xayrli tun tilash. 1-2 qisqa gap, samimiy, har safar boshqacha so'z bilan.",
-}
+# ---------- Jim guruhda o'zi gap boshlash ----------
+async def proactive_tick(app):
+    now = time.time()
+    local = datetime.now(timezone(timedelta(hours=TZ_OFFSET)))
+    if not (DAY_START <= local.hour < DAY_END):
+        return
+    today = local.date().isoformat()
 
+    for chat_id, st in list(groups.items()):
+        if st["muted"]:
+            continue
+        if st["day"] != today:
+            st["day"] = today
+            st["count"] = 0
+        if st["count"] >= MAX_PER_DAY:
+            continue
+        if now - st["last_human"] < SILENCE_HOURS * 3600:
+            continue
+        gap = 24 * 3600 if st["awaiting"] else 6 * 3600
+        if now - st["last_proactive"] < gap:
+            continue
 
-async def send_greeting(context: ContextTypes.DEFAULT_TYPE):
-    kind = context.job.data
-    for chat_id in list(load_chats()):
+        text = await asyncio.to_thread(make_opener, chat_id)
         try:
-            text = await llm(
-                [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": GREET_PROMPT[kind]},
-                ],
-                max_tokens=100,
-            )
+            await app.bot.send_message(chat_id, text)
         except Exception:
-            text = ""
-        text = text or FALLBACK[kind]
+            logging.exception("Guruhga yozib bo'lmadi, ro'yxatdan olib tashlandi")
+            groups.pop(chat_id, None)
+            continue
+        st["last_proactive"] = now
+        st["awaiting"] = True
+        st["count"] += 1
+        add_message(chat_id, "assistant", text)
+        logging.info("O'ZI GAP BOSHLADI chat=%s", chat_id)
+
+
+async def proactive_loop(app):
+    await asyncio.sleep(60)
+    while True:
         try:
-            await context.bot.send_message(chat_id, text)
-            history[chat_id].append({"role": "assistant", "content": text})
-        except (Forbidden, BadRequest):
-            forget_chat(chat_id)
-        except Exception as e:
-            log.warning("Salom yuborilmadi (%s): %s", chat_id, e)
-        await asyncio.sleep(1)
+            await proactive_tick(app)
+        except Exception:
+            logging.exception("proactive xatosi")
+        await asyncio.sleep(600)
 
 
-# ---------- Render uchun health server ----------
-class Health(BaseHTTPRequestHandler):
+async def post_init(app):
+    app.bot_data["proactive_task"] = asyncio.create_task(proactive_loop(app))
+
+
+# ---------- Render uchun kichik server ----------
+class Ping(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b"ok")
+        self.wfile.write(b"OK")
 
     def do_HEAD(self):
         self.send_response(200)
@@ -281,25 +324,21 @@ class Health(BaseHTTPRequestHandler):
         pass
 
 
-def run_health_server():
+def run_ping_server():
     port = int(os.environ.get("PORT", "10000"))
-    HTTPServer(("0.0.0.0", port), Health).serve_forever()
+    HTTPServer(("0.0.0.0", port), Ping).serve_forever()
 
 
 def main():
-    threading.Thread(target=run_health_server, daemon=True).start()
-
-    app = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
+    threading.Thread(target=run_ping_server, daemon=True).start()
+    app = ApplicationBuilder().token(TELEGRAM_TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("reset", reset))
-    app.add_handler(ChatMemberHandler(on_my_chat_member, ChatMemberHandler.MY_CHAT_MEMBER))
+    app.add_handler(CommandHandler("jim", mute))
+    app.add_handler(CommandHandler("gapir", unmute))
+    app.add_handler(CallbackQueryHandler(check_sub, pattern="^check_sub$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
-
-    app.job_queue.run_daily(send_greeting, time=dtime(MORNING_HOUR, 0, tzinfo=TZ), data="morning", name="morning")
-    app.job_queue.run_daily(send_greeting, time=dtime(NIGHT_HOUR, 0, tzinfo=TZ), data="night", name="night")
-
-    log.info("Bot ishga tushdi, model: %s", MODEL)
-    app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+    app.run_polling()
 
 
 if __name__ == "__main__":
