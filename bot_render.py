@@ -31,6 +31,8 @@ DAY_END = int(os.environ.get("DAY_END", "22"))
 TZ_OFFSET = int(os.environ.get("TZ_OFFSET", "5"))
 ANTISPAM = os.environ.get("ANTISPAM", "1") == "1"
 WARN_SPAM = os.environ.get("WARN_SPAM", "1") == "1"
+# sinash uchun: 1 bo'lsa adminlarning havolalari ham o'chiriladi
+FILTER_ADMINS = os.environ.get("FILTER_ADMINS", "0") == "1"
 # ruxsat etilgan domenlar, vergul bilan: "youtube.com,instagram.com"
 ALLOW_DOMAINS = [d.strip().lower() for d in os.environ.get("ALLOW_DOMAINS", "").split(",") if d.strip()]
 
@@ -299,7 +301,7 @@ async def spam_filter(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         if user:
             m = await context.bot.get_chat_member(chat.id, user.id)
-            if m.status in ("administrator", "creator"):
+            if m.status in ("administrator", "creator") and not FILTER_ADMINS:
                 logging.info("FILTER: foydalanuvchi admin, o'chirilmadi")
                 return
     except Exception:
