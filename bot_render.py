@@ -363,6 +363,16 @@ async def tekshir(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(text)
 
 
+async def ovoz(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    try:
+        audio = await make_tts("Assalomu alaykum, men Anvar. Ovozim eshitilyaptimi?")
+        await context.bot.send_voice(msg.chat_id, voice=audio)
+    except Exception as e:
+        logging.exception("Ovoz sinovi xato")
+        await msg.reply_text(f"Ovoz yasab bo'lmadi: {type(e).__name__}: {str(e)[:200]}")
+
+
 # ---------- Xabarlar ----------
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
@@ -406,12 +416,13 @@ async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await process_text(update, context, f"[ovozli xabar] {text}", was_voice=True)
 
 
-async def make_tts(text):
-    import edge_tts
+def _clean_for_tts(text):
     clean = re.sub(r"[^\w\s.,!?'\u2019\u02bb\u02bc-]", " ", text)
-    clean = re.sub(r"\s+", " ", clean).strip()
-    if not clean:
-        return b""
+    return re.sub(r"\s+", " ", clean).strip()
+
+
+async def _tts_edge(clean):
+    import edge_tts
     comm = edge_tts.Communicate(clean, TTS_VOICE, rate=TTS_RATE)
     buf = bytearray()
     async for chunk in comm.stream():
@@ -420,10 +431,31 @@ async def make_tts(text):
     return bytes(buf)
 
 
+def _tts_google_sync(clean):
+    import io
+    from gtts import gTTS
+    bio = io.BytesIO()
+    gTTS(clean, lang="uz").write_to_fp(bio)
+    return bio.getvalue()
+
+
+async def make_tts(text):
+    clean = _clean_for_tts(text)
+    if not clean:
+        return b""
+    try:
+        audio = await asyncio.wait_for(_tts_edge(clean), timeout=15)
+        if audio:
+            return audio
+    except Exception as e:
+        logging.warning("edge-tts ishlamadi (%s: %s), Google zaxirasiga o'tildi", type(e).__name__, str(e)[:120])
+    return await asyncio.wait_for(asyncio.to_thread(_tts_google_sync, clean), timeout=20)
+
+
 async def try_send_voice(context, msg, chat_id, answer, as_reply):
     try:
         await context.bot.send_chat_action(chat_id, "record_voice")
-        audio = await asyncio.wait_for(make_tts(answer), timeout=25)
+        audio = await make_tts(answer)
         if not audio:
             return False
         kwargs = {"reply_to_message_id": msg.message_id} if as_reply else {}
@@ -512,6 +544,7 @@ async def process_text(update: Update, context: ContextTypes.DEFAULT_TYPE, text:
                 and not URL_RE.search(answer)
                 and random.random() < (VOICE_ON_VOICE if was_voice else VOICE_ON_TEXT)
             )
+            logging.info("OVOZ: yoqilgan=%s ovozli_kirish=%s tanlandi=%s", VOICE_REPLY, was_voice, use_voice)
             sent = False
             if use_voice:
                 sent = await try_send_voice(context, msg, chat_id, answer, is_group and directed)
@@ -599,6 +632,7 @@ def main():
     app.add_handler(MessageHandler(
         filters.ChatType.GROUPS & ~filters.COMMAND & ~filters.StatusUpdate.ALL, spam_filter), group=-1)
     app.add_handler(CommandHandler("tekshir", tekshir))
+    app.add_handler(CommandHandler("ovoz", ovoz))
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("jim", mute))
