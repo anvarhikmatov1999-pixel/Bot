@@ -29,6 +29,16 @@ MAX_PER_DAY = int(os.environ.get("MAX_PER_DAY", "2"))
 DAY_START = int(os.environ.get("DAY_START", "9"))
 DAY_END = int(os.environ.get("DAY_END", "22"))
 TZ_OFFSET = int(os.environ.get("TZ_OFFSET", "5"))
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "whisper-large-v3")
+WHISPER_LANG = os.environ.get("WHISPER_LANG", "uz").strip()  # bo'sh qoldirsangiz, til o'zi aniqlanadi
+MAX_VOICE_SEC = int(os.environ.get("MAX_VOICE_SEC", "180"))
+# --- ovozli javob (edge-tts) ---
+VOICE_REPLY = os.environ.get("VOICE_REPLY", "1") == "1"
+TTS_VOICE = os.environ.get("TTS_VOICE", "uz-UZ-SardorNeural")  # ayol ovozi: uz-UZ-MadinaNeural
+TTS_RATE = os.environ.get("TTS_RATE", "+0%")
+VOICE_ON_VOICE = float(os.environ.get("VOICE_ON_VOICE", "0.9"))  # ovozli xabarga ovoz bilan javob ehtimoli
+VOICE_ON_TEXT = float(os.environ.get("VOICE_ON_TEXT", "0.05"))   # oddiy xabarga ham ba'zan ovoz bilan javob
+MAX_VOICE_CHARS = int(os.environ.get("MAX_VOICE_CHARS", "350"))
 ANTISPAM = os.environ.get("ANTISPAM", "1") == "1"
 WARN_SPAM = os.environ.get("WARN_SPAM", "1") == "1"
 # sinash uchun: 1 bo'lsa adminlarning havolalari ham o'chiriladi
@@ -56,6 +66,7 @@ Qanday yozasan:
 - Bir xil gapni takrorlama. "Sizga qanday yordam bera olaman?" kabi robotcha gaplarni yozma.
 - Kattalarga "Siz" de, tengdoshlarga "sen". Xabar "Ism: matn" ko'rinishida keladi, ismi bilan murojaat qilsang bo'ladi, lekin har gapda emas.
 - O'zing "Anvar:" deb boshlama, faqat gapning o'zini yoz.
+- Xabar boshida [ovozli xabar] bo'lsa, bu ovozdan matnga o'girilgan gap. Unda xatolar bo'lishi mumkin: mantiqiy tushunib javob ber, aniq tushunmasang, odamdan qayta so'ra. Javobingda [ovozli xabar] so'zini yozma.
 - O'zbekcha yoz (lotin). Boshqa tilda yozishsa, o'sha tilda javob ber.
 
 Misollar (uslubni shundan ol):
@@ -357,6 +368,74 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     if not msg or not msg.text:
         return
+    await process_text(update, context, msg.text)
+
+
+def transcribe_bytes(data, filename):
+    kwargs = dict(file=(filename, data), model=WHISPER_MODEL, temperature=0.0)
+    if WHISPER_LANG:
+        kwargs["language"] = WHISPER_LANG
+    r = client.audio.transcriptions.create(**kwargs)
+    return (getattr(r, "text", "") or "").strip()
+
+
+async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    if not msg or (msg.from_user and msg.from_user.is_bot):
+        return
+    media = msg.voice or msg.audio or msg.video_note
+    if not media:
+        return
+    if (media.duration or 0) > MAX_VOICE_SEC or (media.file_size or 0) > 19 * 1024 * 1024:
+        logging.info("Ovozli xabar juda uzun, o'tkazib yuborildi")
+        return
+
+    await context.bot.send_chat_action(msg.chat_id, "typing")
+    try:
+        f = await context.bot.get_file(media.file_id)
+        data = bytes(await f.download_as_bytearray())
+        fname = "video.mp4" if msg.video_note else "voice.ogg"
+        text = await asyncio.to_thread(transcribe_bytes, data, fname)
+    except Exception:
+        logging.exception("Ovozni matnga o'girib bo'lmadi")
+        return
+
+    logging.info("OVOZ MATNI: %s", text[:80])
+    if not text:
+        return
+    await process_text(update, context, f"[ovozli xabar] {text}", was_voice=True)
+
+
+async def make_tts(text):
+    import edge_tts
+    clean = re.sub(r"[^\w\s.,!?'\u2019\u02bb\u02bc-]", " ", text)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if not clean:
+        return b""
+    comm = edge_tts.Communicate(clean, TTS_VOICE, rate=TTS_RATE)
+    buf = bytearray()
+    async for chunk in comm.stream():
+        if chunk["type"] == "audio":
+            buf += chunk["data"]
+    return bytes(buf)
+
+
+async def try_send_voice(context, msg, chat_id, answer, as_reply):
+    try:
+        await context.bot.send_chat_action(chat_id, "record_voice")
+        audio = await asyncio.wait_for(make_tts(answer), timeout=25)
+        if not audio:
+            return False
+        kwargs = {"reply_to_message_id": msg.message_id} if as_reply else {}
+        await context.bot.send_voice(chat_id, voice=audio, **kwargs)
+        return True
+    except Exception:
+        logging.exception("Ovozli javob yuborib bo'lmadi, matn yuboriladi")
+        return False
+
+
+async def process_text(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str, was_voice: bool = False):
+    msg = update.message
     if msg.from_user and msg.from_user.is_bot:
         return
 
@@ -380,7 +459,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         st["awaiting"] = False
 
     name = msg.from_user.first_name if msg.from_user else "Noma'lum"
-    low = msg.text.lower()
+    low = text.lower()
     mentioned = f"@{context.bot.username}".lower() in low
     called_by_name = any(t in low for t in NAME_TRIGGERS)
     replied_to_bot = (
@@ -390,7 +469,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     directed = mentioned or replied_to_bot or called_by_name or not is_group
 
-    add_message(chat_id, "user", f"{name}: {msg.text}" if is_group else msg.text)
+    add_message(chat_id, "user", f"{name}: {text}" if is_group else text)
 
     extra = ""
     if is_group and not directed:
@@ -427,10 +506,20 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         add_message(chat_id, "assistant", answer)
         last_spoke[chat_id] = time.time()
         try:
-            if is_group and directed:
-                await msg.reply_text(answer)
-            else:
-                await context.bot.send_message(chat_id, answer)
+            use_voice = (
+                VOICE_REPLY
+                and len(answer) <= MAX_VOICE_CHARS
+                and not URL_RE.search(answer)
+                and random.random() < (VOICE_ON_VOICE if was_voice else VOICE_ON_TEXT)
+            )
+            sent = False
+            if use_voice:
+                sent = await try_send_voice(context, msg, chat_id, answer, is_group and directed)
+            if not sent:
+                if is_group and directed:
+                    await msg.reply_text(answer)
+                else:
+                    await context.bot.send_message(chat_id, answer)
         except Exception:
             logging.exception("Telegramga yuborib bo'lmadi")
 
@@ -516,6 +605,7 @@ def main():
     app.add_handler(CommandHandler("gapir", unmute))
     app.add_handler(CallbackQueryHandler(check_sub, pattern="^check_sub$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
+    app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO | filters.VIDEO_NOTE, on_voice))
     app.run_polling()
 
 
