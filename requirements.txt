@@ -1,2 +1,4 @@
-python-telegram-bot==21.6
+python-telegram-bot
 groq
+edge-tts
+gTTS
