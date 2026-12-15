@@ -12,7 +12,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ChatType
 from telegram.ext import (
     ApplicationBuilder, CommandHandler, MessageHandler,
-    CallbackQueryHandler, ContextTypes, filters,
+    CallbackQueryHandler, ContextTypes, ApplicationHandlerStop, filters,
 )
 
 # ---------- Sozlamalar (Render > Environment orqali o'zgartirsa bo'ladi) ----------
@@ -22,13 +22,17 @@ MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 CHANNEL = os.environ.get("CHANNEL", "").strip()
 
 TEMPERATURE = float(os.environ.get("TEMPERATURE", "0.6"))
-REPLY_CHANCE = float(os.environ.get("GROUP_REPLY_CHANCE", "0.25"))
-GROUP_COOLDOWN = int(os.environ.get("GROUP_COOLDOWN", "20"))
+REPLY_CHANCE = float(os.environ.get("GROUP_REPLY_CHANCE", "0.5"))
+GROUP_COOLDOWN = int(os.environ.get("GROUP_COOLDOWN", "6"))
 SILENCE_HOURS = float(os.environ.get("SILENCE_HOURS", "3"))
 MAX_PER_DAY = int(os.environ.get("MAX_PER_DAY", "2"))
 DAY_START = int(os.environ.get("DAY_START", "9"))
 DAY_END = int(os.environ.get("DAY_END", "22"))
 TZ_OFFSET = int(os.environ.get("TZ_OFFSET", "5"))
+ANTISPAM = os.environ.get("ANTISPAM", "1") == "1"
+WARN_SPAM = os.environ.get("WARN_SPAM", "1") == "1"
+# ruxsat etilgan domenlar, vergul bilan: "youtube.com,instagram.com"
+ALLOW_DOMAINS = [d.strip().lower() for d in os.environ.get("ALLOW_DOMAINS", "").split(",") if d.strip()]
 
 BIRTH = (1999, 9, 10)
 NAME_TRIGGERS = ("anvar", "анвар")
@@ -43,6 +47,7 @@ Sen haqingda FAQAT shu ma'lumotlar bor:
 
 Qanday yozasan:
 - Telegram chatidagidek: qisqa, jonli, oddiy so'zlashuv tilida. Ko'pincha 1 ta gap, ko'pi bilan 2 ta gap.
+- Ochiq va samimiy bo'l: ba'zan o'zing savol ber, o'z fikringni ayt, yengil hazil qil, odamlarning gapiga qiziqish bildir.
 - Kitobiy, rasmiy, "ma'ruza" qilgandek yozma. Ro'yxat, sarlavha, yulduzcha ishlatma.
 - Faqat odamning gapiga aloqador javob ber. Savol berilsa aniq javob ber. Bilmasang "bilmadim" de, hech qachon bilmagan narsani to'qima.
 - Emoji juda kam, 5 ta xabarning 1 tasida bo'lsa yetadi.
@@ -228,6 +233,103 @@ async def unmute(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Rahmat! Endi suhbatlarga qo'shilib turaman 😊")
 
 
+# ---------- Reklama va havolalarni o'chirish ----------
+URL_RE = re.compile(
+    r"(https?://|www\.|t\.me/|telegram\.me/|\b[a-z0-9-]+\.(com|ru|uz|org|net|me|io|xyz|info|click|link|site|online|top|shop|store|cc|ly)\b)",
+    re.I,
+)
+AD_WORDS = (
+    "reklama", "aksiya", "chegirma", "kanalga obuna", "obuna bo'ling", "obuna boling",
+    "pul ishlash", "daromad", "kredit", "zayom", "investitsiya", "promokod", "bonus",
+    "stavka", "kazino", "casino", "1xbet", "mostbet", "ishga taklif", "bepul darslik",
+    "реклама", "подпишись", "заработок", "казино", "ставки", "промокод",
+)
+
+
+def spam_reason(msg):
+    text = (msg.text or msg.caption or "")
+    low = text.lower()
+    ents = list(msg.entities or []) + list(msg.caption_entities or [])
+
+    # kanaldan forward qilingan yoki bot orqali yuborilgan
+    fo = getattr(msg, "forward_origin", None)
+    if fo is not None and getattr(fo, "type", "") == "channel":
+        return "kanaldan forward"
+    if msg.via_bot:
+        return "bot orqali"
+
+    link = bool(URL_RE.search(text)) or any(e.type in ("url", "text_link") for e in ents)
+    if link:
+        urls = [text[e.offset:e.offset + e.length].lower() for e in ents if e.type == "url"]
+        urls += [(e.url or "").lower() for e in ents if e.type == "text_link"]
+        if not urls:
+            urls = [low]
+        allowed = ALLOW_DOMAINS + ([CHANNEL.lstrip("@").lower()] if CHANNEL else [])
+        if not (allowed and all(any(d in u for d in allowed) for u in urls)):
+            return "havola"
+
+    ad_hits = sum(1 for w in AD_WORDS if w in low)
+    has_mention = any(e.type == "mention" for e in ents) or "@" in text
+    if ad_hits >= 2 or (ad_hits >= 1 and has_mention):
+        return "reklama"
+    return None
+
+
+async def spam_filter(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not ANTISPAM:
+        return
+    msg = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if not msg or not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    if msg.is_automatic_forward:
+        return
+    if msg.sender_chat and msg.sender_chat.id == chat.id:  # anonim admin
+        return
+    if user and user.is_bot and user.id == context.bot.id:
+        return
+
+    reason = spam_reason(msg)
+    if not reason:
+        return
+
+    # adminlar uchun cheklov yo'q
+    try:
+        if user:
+            m = await context.bot.get_chat_member(chat.id, user.id)
+            if m.status in ("administrator", "creator"):
+                return
+    except Exception:
+        logging.exception("Adminligini tekshirib bo'lmadi")
+        return
+
+    try:
+        await msg.delete()
+        logging.info("SPAM O'CHIRILDI (%s) chat=%s", reason, chat.id)
+    except Exception:
+        logging.exception("O'chirib bo'lmadi: bot admin emas yoki 'Xabarlarni o'chirish' huquqi yo'q")
+        return
+
+    if WARN_SPAM and user:
+        try:
+            w = await context.bot.send_message(
+                chat.id,
+                f"{user.first_name}, guruhda reklama va havola tashlash mumkin emas 🙏")
+            asyncio.create_task(_delete_later(w, 15))
+        except Exception:
+            pass
+    raise ApplicationHandlerStop  # bot bu xabarga javob yozmasin
+
+
+async def _delete_later(message, seconds):
+    await asyncio.sleep(seconds)
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+
 # ---------- Xabarlar ----------
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
@@ -272,9 +374,12 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_group and not directed:
         if st["muted"]:
             return
-        if now - last_spoke.get(chat_id, 0) < GROUP_COOLDOWN:
+        since = now - last_spoke.get(chat_id, 0)
+        if since < GROUP_COOLDOWN:
             return
-        if random.random() > REPLY_CHANCE:
+        # bot yaqinda gapirgan bo'lsa, suhbat davom etyapti: ko'proq qatnashadi
+        chance = 0.85 if since < 180 else REPLY_CHANCE
+        if random.random() > chance:
             return
         extra = GROUP_EXTRA
 
@@ -380,6 +485,8 @@ def run_ping_server():
 def main():
     threading.Thread(target=run_ping_server, daemon=True).start()
     app = ApplicationBuilder().token(TELEGRAM_TOKEN).post_init(post_init).build()
+    app.add_handler(MessageHandler(
+        filters.ChatType.GROUPS & ~filters.COMMAND & ~filters.StatusUpdate.ALL, spam_filter), group=-1)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("jim", mute))
