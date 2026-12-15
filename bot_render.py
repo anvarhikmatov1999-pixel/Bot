@@ -291,6 +291,7 @@ async def spam_filter(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     reason = spam_reason(msg)
+    logging.info("FILTER: chat=%s user=%s sabab=%s", chat.id, user.id if user else None, reason)
     if not reason:
         return
 
@@ -299,6 +300,7 @@ async def spam_filter(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if user:
             m = await context.bot.get_chat_member(chat.id, user.id)
             if m.status in ("administrator", "creator"):
+                logging.info("FILTER: foydalanuvchi admin, o'chirilmadi")
                 return
     except Exception:
         logging.exception("Adminligini tekshirib bo'lmadi")
@@ -328,6 +330,24 @@ async def _delete_later(message, seconds):
         await message.delete()
     except Exception:
         pass
+
+
+async def tekshir(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if chat.type == ChatType.PRIVATE:
+        await update.message.reply_text("Bu buyruqni guruhda yozing.")
+        return
+    try:
+        me = await context.bot.get_chat_member(chat.id, context.bot.id)
+        can_del = getattr(me, "can_delete_messages", False)
+        text = (
+            f"Kod versiyasi: antispam {'YOQILGAN' if ANTISPAM else 'OCHIRILGAN'}\n"
+            f"Botning guruhdagi holati: {me.status}\n"
+            f"Xabarlarni o'chirish huquqi: {'bor' if can_del else 'YO' + chr(39) + 'Q'}"
+        )
+    except Exception as e:
+        text = f"Tekshirib bo'lmadi: {e}"
+    await update.message.reply_text(text)
 
 
 # ---------- Xabarlar ----------
@@ -487,6 +507,7 @@ def main():
     app = ApplicationBuilder().token(TELEGRAM_TOKEN).post_init(post_init).build()
     app.add_handler(MessageHandler(
         filters.ChatType.GROUPS & ~filters.COMMAND & ~filters.StatusUpdate.ALL, spam_filter), group=-1)
+    app.add_handler(CommandHandler("tekshir", tekshir))
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("jim", mute))
